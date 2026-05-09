@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.pyc
+
+# Env
+.env
+venv/
+.venv/
+
+# Models
+*.pt
+*.pth
+
+# Videos
+*.mp4
+*.avi
+*.mov
+
+# Reports
+report_v4/
+outputs/
+runs/
+
+# VS Code
+.vscode/
+
+# Database
+*.db
+
+# Logs
+*.log
