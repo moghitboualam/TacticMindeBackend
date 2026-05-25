@@ -21,10 +21,13 @@ from datetime import datetime
 
 FIELD_W = 105.0   # largeur terrain complet (m)
 FIELD_H = 68.0    # hauteur terrain complet (m)
-BOX_W   = 40.5    # largeur surface de réparation (m)
-BOX_H   = 16.5    # profondeur surface de réparation (m)
+BOX_DEPTH = 16.5
+PENALTY_AREA_WIDTH = 40.32   # profondeur surface de réparation (m)
 HALF_W  = 52.5    # largeur demi-terrain (m)
-
+SMALL_BOX_DEPTH = 5.5
+SMALL_BOX_W = 18.32
+GOAL_H = 7.32
+PENALTY_DIST = 11.0
 # Résolution pixel du template de rendu
 TEMPLATE_SCALE = 8  # 1 mètre = 8 pixels
 FIELD_MARGIN = 8.0
@@ -54,30 +57,32 @@ CALIBRATION_CONFIGS = {
         "field_h": FIELD_H,
     },
     2: {
-        "nom":          "Surface de réparation gauche",
-        "nb_points":    6,
+        "nom": "Surface de réparation gauche",
+        "nb_points": 6,
         "instructions": [
-            "Coin bas-gauche (ligne de but)",
-            "Coin bas-droit (ligne surface)",
-            "Coin haut-gauche (ligne de but)",
-            "Coin haut-droit (ligne surface)",
-            "Poteau gauche", "Poteau droit"
+            "P1 - Coin HAUT-GAUCHE de la surface",
+            "P2 - Coin BAS-GAUCHE de la surface",
+            "P3 - Coin HAUT-DROIT de la surface",
+            "P4 - Coin BAS-DROIT de la surface",
+            "P5 - Coin HAUT de la PETITE surface",
+            "P6 - Coin BAS de la PETITE surface",
         ],
-        "field_w": BOX_W,
-        "field_h": BOX_H,
+        "field_w": BOX_DEPTH,
+        "field_h": PENALTY_AREA_WIDTH,
     },
     3: {
         "nom":          "Surface de réparation droite",
         "nb_points":    6,
         "instructions": [
-            "Coin bas-gauche (ligne surface)",
-            "Coin bas-droit (ligne de but)",
-            "Coin haut-gauche (ligne surface)",
-            "Coin haut-droit (ligne de but)",
-            "Poteau gauche", "Poteau droit"
+            "P1 - Coin HAUT-GAUCHE de la surface",
+            "P2 - Coin BAS-GAUCHE de la surface",
+            "P3 - Coin HAUT-DROIT de la surface",
+            "P4 - Coin BAS-DROIT de la surface",
+            "P5 - Coin HAUT de la PETITE surface",
+            "P6 - Coin BAS de la PETITE surface",
         ],
-        "field_w": BOX_W,
-        "field_h": BOX_H,
+        "field_w": BOX_DEPTH,
+        "field_h": PENALTY_AREA_WIDTH,
     },
     4: {
         "nom":          "Demi-terrain",
@@ -93,14 +98,32 @@ CALIBRATION_CONFIGS = {
     5: {
         "nom":          "Calibration personnalisée",
         "nb_points":    4,
+        "field_w": FIELD_W,
+        "field_h": FIELD_H,
         "instructions": [
             "Point 1", "Point 2", "Point 3", "Point 4"
         ],
-        "field_w": FIELD_W,
-        "field_h": FIELD_H,
+        
     },
-}
+    # Dans CALIBRATION_CONFIGS, ajouter :
+    6: {
+        "nom": "Vue latérale gauche - surface + médiane",
+        "nb_points": 6,
+        "field_w": FIELD_H,   # ← inverser : 68m devient la "largeur" affichée
+        "field_h": FIELD_W,   # ←
+        "instructions": [
+            "P1 - Coin BUT haut-gauche (poteau)",
+            "P2 - Coin BUT bas-gauche (poteau)",
+            "P3 - Coin surface grande haut-gauche",
+            "P4 - Coin surface grande bas-gauche",
+            "P5 - Intersection ligne médiane HAUT",
+            "P6 - Intersection ligne médiane BAS",
+        ],
+        
+},
 
+
+}
 # =============================================================================
 # 1. DESSIN DU TEMPLATE 2D SELON LE TYPE DE CALIBRATION
 # =============================================================================
@@ -154,30 +177,75 @@ def draw_field_template(calibration_type: int) -> np.ndarray:
         for px_m in [11.0, fw-11.0]:
             cv2.circle(img, m2p(px_m, fh/2), 3, lc, -1)
 
-    elif calibration_type in (2, 3):
-        # ---- SURFACE DE RÉPARATION ----
+    elif calibration_type == 2:
+        pw = BOX_DEPTH          # 16.5m
+        ph = PENALTY_AREA_WIDTH # 40.32m
+
+        W = int(pw * S) + margin * 2
+        H = int(ph * S) + margin * 2
+        img = np.zeros((H, W, 3), dtype=np.uint8)
+        img[:] = (34, 139, 34)
+
+        def m2p(x, y):
+            return (int(x * S) + margin, int(y * S) + margin)
+
+        lc, lw = (255, 255, 255), 2
+
         # Bordure surface
-        cv2.rectangle(img, m2p(0, 0), m2p(fw, fh), lc, lw)
-        # Ligne de but (gauche pour type 2, droite pour type 3)
-        if calibration_type == 2:
-            cv2.line(img, m2p(0, 0), m2p(0, fh), (0, 255, 255), lw+1)
-            cv2.line(img, m2p(0, (fh-7.32)/2), m2p(0, (fh+7.32)/2), (0, 0, 255), lw+2)
-        else:
-            cv2.line(img, m2p(fw, 0), m2p(fw, fh), (0, 255, 255), lw+1)
-            cv2.line(img, m2p(fw, (fh-7.32)/2), m2p(fw, (fh+7.32)/2), (0, 0, 255), lw+2)
-        # Petite surface (surface de but)
-        small_x = 5.5 if calibration_type == 2 else fw - 5.5
-        cv2.rectangle(img, m2p(0 if calibration_type==2 else small_x, (fh-18.32)/2),
-                           m2p(small_x if calibration_type==2 else fw, (fh+18.32)/2), lc, lw)
-        # Point de penalty
-        px_m = 11.0 if calibration_type == 2 else fw - 11.0
-        cv2.circle(img, m2p(px_m, fh/2), 4, lc, -1)
-        # Arc
-        arc_x = 16.5 if calibration_type == 2 else fw - 16.5
-        start_a = -53 if calibration_type == 2 else 127
-        end_a   =  53 if calibration_type == 2 else 233
-        px, py = m2p(arc_x, fh/2)
-        cv2.ellipse(img, (px, py), (int(9.15*S), int(9.15*S)), 0, start_a, end_a, lc, lw)
+        cv2.rectangle(img, m2p(0, 0), m2p(pw, ph), lc, lw)
+        # Ligne de but (à gauche, x=0)
+        cv2.line(img, m2p(0, 0), m2p(0, ph), (0, 255, 255), lw + 1)
+        # Petite surface (5.5m de profondeur, 18.32m de large centré)
+        small_y1 = (ph - 18.32) / 2
+        small_y2 = (ph + 18.32) / 2
+        cv2.rectangle(img, m2p(0, small_y1), m2p(5.5, small_y2), lc, lw)
+        # Buts (poteaux)
+        goal_y1 = (ph - 7.32) / 2
+        goal_y2 = (ph + 7.32) / 2
+        cv2.line(img, m2p(0, goal_y1), m2p(0, goal_y2), (0, 0, 255), lw + 2)
+        # Point de penalty (à 11m de la ligne de but)
+        cv2.circle(img, m2p(11.0, ph / 2), 4, lc, -1)
+        # Arc (centre à x=16.5, rayon 9.15m)
+        arc_px, arc_py = m2p(16.5, ph / 2)
+        cv2.ellipse(img, (arc_px, arc_py),
+                    (int(9.15 * S), int(9.15 * S)),
+                    0, -53, 53, lc, lw)
+
+        cv2.putText(img, cfg["nom"], (5, 20),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 0), 1)
+        return img
+    elif calibration_type == 3:
+        pw = BOX_DEPTH
+        ph = PENALTY_AREA_WIDTH
+
+        W = int(pw * S) + margin * 2
+        H = int(ph * S) + margin * 2
+        img = np.zeros((H, W, 3), dtype=np.uint8)
+        img[:] = (34, 139, 34)
+
+        def m2p(x, y):
+            return (int(x * S) + margin, int(y * S) + margin)
+
+        lc, lw = (255, 255, 255), 2
+
+        cv2.rectangle(img, m2p(0, 0), m2p(pw, ph), lc, lw)
+        # Ligne de but à droite (x=pw)
+        cv2.line(img, m2p(pw, 0), m2p(pw, ph), (0, 255, 255), lw + 1)
+        small_y1 = (ph - 18.32) / 2
+        small_y2 = (ph + 18.32) / 2
+        cv2.rectangle(img, m2p(pw - 5.5, small_y1), m2p(pw, small_y2), lc, lw)
+        goal_y1 = (ph - 7.32) / 2
+        goal_y2 = (ph + 7.32) / 2
+        cv2.line(img, m2p(pw, goal_y1), m2p(pw, goal_y2), (0, 0, 255), lw + 2)
+        cv2.circle(img, m2p(pw - 11.0, ph / 2), 4, lc, -1)
+        arc_px, arc_py = m2p(pw - 16.5, ph / 2)
+        cv2.ellipse(img, (arc_px, arc_py),
+                    (int(9.15 * S), int(9.15 * S)),
+                    0, 127, 233, lc, lw)
+
+        cv2.putText(img, cfg["nom"], (5, 20),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 0), 1)
+        return img
 
     elif calibration_type == 4:
         # ---- DEMI-TERRAIN ----
@@ -198,6 +266,36 @@ def draw_field_template(calibration_type: int) -> np.ndarray:
         cv2.circle(img, m2p(11.0, fh/2), 4, lc, -1)
         # Ligne de but
         cv2.line(img, m2p(0, 0), m2p(0, fh), (0, 255, 255), lw+1)
+    elif calibration_type == 6:
+        # Vue latérale gauche — dessine terrain complet (même rendu que type 1)
+        cv2.rectangle(img, m2p(0, 0), m2p(fw, fh), lc, lw)
+        cv2.line(img, m2p(fw/2, 0), m2p(fw/2, fh), lc, lw)
+        cx, cy = m2p(fw/2, fh/2)
+        cv2.circle(img, (cx, cy), int(9.15 * S), lc, lw)
+        cv2.circle(img, (cx, cy), 3, lc, -1)
+        cv2.rectangle(img, m2p(0, (fh-40.32)/2), m2p(16.5, (fh+40.32)/2), lc, lw)
+        cv2.rectangle(img, m2p(0, (fh-18.32)/2), m2p(5.5,  (fh+18.32)/2), lc, lw)
+        cv2.rectangle(img, m2p(fw-16.5, (fh-40.32)/2), m2p(fw, (fh+40.32)/2), lc, lw)
+        cv2.rectangle(img, m2p(fw-5.5,  (fh-18.32)/2), m2p(fw, (fh+18.32)/2), lc, lw)
+    for cx_arc, start_a, end_a in [(16.5, -53, 53), (fw-16.5, 127, 233)]:
+        px, py = m2p(cx_arc, fh/2)
+        cv2.ellipse(img, (px, py), (int(9.15*S), int(9.15*S)),
+                    0, start_a, end_a, lc, lw)
+    for px_m in [11.0, fw-11.0]:
+        cv2.circle(img, m2p(px_m, fh/2), 3, lc, -1)
+    # Marquer les 6 points de référence
+    refs = [
+        (0.0,  (fh - GOAL_H) / 2),
+        (0.0,  (fh + GOAL_H) / 2),
+        (0.0,  (fh - PENALTY_AREA_WIDTH) / 2),
+        (0.0,  (fh + PENALTY_AREA_WIDTH) / 2),
+        (fw/2, 0.0),
+        (fw/2, fh),
+    ]
+    for i, (xr, yr) in enumerate(refs, 1):
+        cv2.circle(img, m2p(xr, yr), 5, (0, 255, 0), -1)
+        cv2.putText(img, f"P{i}", (m2p(xr, yr)[0]+4, m2p(xr, yr)[1]-4),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
 
     else:
         # ---- PERSONNALISÉ : terrain complet par défaut ----
@@ -240,27 +338,26 @@ def get_field_template_points(calibration_type: int) -> np.ndarray:
         ])
 
     elif calibration_type == 2:
-        # Surface gauche - 6 points
-        hw = (FIELD_H - BOX_H) / 2
+        ph = PENALTY_AREA_WIDTH
+        pw = BOX_DEPTH
         return np.float32([
-            [0,     FIELD_H - hw      ],  # Coin BG ligne de but bas
-            [BOX_W, FIELD_H - hw      ],  # Coin BD ligne surface bas
-            [0,     hw                ],  # Coin HG ligne de but haut
-            [BOX_W, hw                ],  # Coin HD ligne surface haut
-            [0,     (FIELD_H - 7.32)/2],  # Poteau G
-            [0,     (FIELD_H + 7.32)/2],  # Poteau D
+            [0, 0],
+            [0, PENALTY_AREA_WIDTH],
+            [BOX_DEPTH, 0],
+            [BOX_DEPTH, PENALTY_AREA_WIDTH],
+            [SMALL_BOX_DEPTH, (PENALTY_AREA_WIDTH - SMALL_BOX_W) / 2],
+            [SMALL_BOX_DEPTH, (PENALTY_AREA_WIDTH + SMALL_BOX_W) / 2],
         ])
-
     elif calibration_type == 3:
-        # Surface droite - 6 points
-        hw = (FIELD_H - BOX_H) / 2
+        ph = PENALTY_AREA_WIDTH
+        pw = BOX_DEPTH
         return np.float32([
-            [FIELD_W - BOX_W, FIELD_H - hw      ],
-            [FIELD_W,         FIELD_H - hw      ],
-            [FIELD_W - BOX_W, hw                ],
-            [FIELD_W,         hw                ],
-            [FIELD_W,         (FIELD_H - 7.32)/2],
-            [FIELD_W,         (FIELD_H + 7.32)/2],
+            [0, 0],
+            [0, PENALTY_AREA_WIDTH],
+            [BOX_DEPTH, 0],
+            [BOX_DEPTH, PENALTY_AREA_WIDTH],
+            [SMALL_BOX_DEPTH, (PENALTY_AREA_WIDTH - SMALL_BOX_W) / 2],
+            [SMALL_BOX_DEPTH, (PENALTY_AREA_WIDTH + SMALL_BOX_W) / 2],
         ])
 
     elif calibration_type == 4:
@@ -272,6 +369,15 @@ def get_field_template_points(calibration_type: int) -> np.ndarray:
             [HALF_W, 0      ],  # Coin HD
             [HALF_W, FIELD_H],  # Centre-gauche ligne médiane bas
             [HALF_W, 0      ],  # Centre-droit ligne médiane haut
+        ])
+    elif calibration_type == 6:
+        return np.float32([
+            [(FIELD_H - GOAL_H) / 2,        0.0],      # P1 poteau haut
+            [(FIELD_H + GOAL_H) / 2,        0.0],      # P2 poteau bas
+            [(FIELD_H - PENALTY_AREA_WIDTH) / 2, 0.0], # P3 surface HG
+            [(FIELD_H + PENALTY_AREA_WIDTH) / 2, 0.0], # P4 surface BG
+            [FIELD_W / 2, 0.0],    # P5 médiane haut  → x=52.5, y=0
+            [FIELD_W / 2, FIELD_H] # P6             # P6 médiane bas
         ])
 
     else:
@@ -311,6 +417,7 @@ def compute_homography(src_points, dst_points):
         errors.append(np.linalg.norm(p[:2] - pt_dst))
 
     error = float(np.mean(errors)) if errors else 999.0
+    
     return H, error
 
 
@@ -582,29 +689,12 @@ def draw_calibration_debug(frame: np.ndarray,
 # 7. MINI-CARTE 2D AVEC POSITIONS JOUEURS
 # =============================================================================
 
-def draw_minimap(frame: np.ndarray,
-                 tracked_players: list,
-                 H: np.ndarray,
-                 calibration_type: int,
-                 minimap_size: tuple = (300, 200)) -> np.ndarray:
-    """
-    Dessine une mini-carte 2D dans le coin de la frame avec les joueurs projetés.
-
-    Args:
-        frame           : frame BGR courante (modifiée in-place)
-        tracked_players : liste de dicts {"id", "foot_point", "team_color"(opt)}
-        H               : matrice d'homographie
-        calibration_type: type de calibration
-        minimap_size    : (largeur, hauteur) de la mini-carte en pixels
-    Returns:
-        frame avec minimap incrustée
-    """
+def draw_minimap(frame, tracked_players, H, calibration_type, minimap_size=(300, 200)):
     cfg  = CALIBRATION_CONFIGS[calibration_type]
     fw_m = cfg["field_w"]
     fh_m = cfg["field_h"]
     mw, mh = minimap_size
 
-    # Générer le template et le redimensionner
     template = draw_field_template(calibration_type)
     minimap  = cv2.resize(template, (mw, mh))
 
@@ -613,17 +703,13 @@ def draw_minimap(frame: np.ndarray,
         py = int(ym / fh_m * mh)
         return (np.clip(px, 0, mw-1), np.clip(py, 0, mh-1))
 
-    # Projeter et dessiner chaque joueur
     for player in tracked_players:
-        fp = player.get("foot_point")
-        if fp is None:
-            continue
-        field_pos = image_to_field(fp, H)
+        # ← utilise field_pos déjà calculé, pas foot_point pixel
+        field_pos = player.get("field_pos")
         if field_pos is None:
             continue
         xm, ym = field_pos
-        # Garde-fou : rester dans les limites du terrain
-        if not (0 <= xm <= fw_m * 1.1 and 0 <= ym <= fh_m * 1.1):
+        if not (-2 <= xm <= fw_m + 2 and -2 <= ym <= fh_m + 2):
             continue
         mx, my = field_to_minimap(xm, ym)
         color = player.get("team_color", (255, 255, 255))
@@ -631,21 +717,16 @@ def draw_minimap(frame: np.ndarray,
         cv2.circle(minimap, (mx, my), 5, (0, 0, 0), 1)
         pid = player.get("id", "")
         if pid:
-            cv2.putText(minimap, str(pid), (mx + 4, my - 4),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.3, (255, 255, 0), 1)
+            cv2.putText(minimap, str(pid), (mx+4, my-4),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.3, (255,255,0), 1)
 
-    # Incruster dans le coin bas-droit de la frame
     fh, fw = frame.shape[:2]
     x_off = fw - mw - 10
     y_off = fh - mh - 10
-    # Bordure
-    cv2.rectangle(frame, (x_off - 2, y_off - 2),
-                  (x_off + mw + 2, y_off + mh + 2), (255, 255, 255), 2)
+    cv2.rectangle(frame, (x_off-2, y_off-2),
+                  (x_off+mw+2, y_off+mh+2), (255,255,255), 2)
     frame[y_off:y_off+mh, x_off:x_off+mw] = minimap
-
     return frame
-
-
 # =============================================================================
 # 8. INTÉGRATION TRACKING - TRAITEMENT PAR JOUEUR
 # =============================================================================
@@ -654,9 +735,9 @@ class PlayerTracker:
     """
     Gère l'historique de position, vitesse et distance d'un joueur.
     """
-    VITESSE_MAX_KMH  = 35.0   # ~sprint maximal humain
+    VITESSE_MAX_KMH  = 32.0   # ~sprint maximal humain
     FRAMES_WARMUP    = 10     # ignorer les premières frames
-    SAUT_MAX_M       = 5.0    # déplacement max par frame à 25fps (irréaliste sinon)
+    SAUT_MAX_M       = 2.5    # déplacement max par frame à 25fps (irréaliste sinon)
 
     def __init__(self, player_id: int, fps: float):
         self.id         = player_id
@@ -722,7 +803,7 @@ class BallStateTracker:
         self.ball_field_pos = image_to_field(
             ball_point, H,
             calibration_type=self.calibration_type,
-            strict=False
+            strict=True
         )
         self.is_in_play = self.ball_field_pos is not None
         return self.is_in_play
@@ -754,4 +835,33 @@ def filter_ghost_tracks(trackers, min_frames=10, min_distance_m=1.0):
     print(f"[CLEAN] {removed} tracks fantômes supprimés")
 
     return filtered
+def draw_homography_debug(frame, H):
+    """ Dessine des points théoriques du terrain sur la vidéo """
+    if H is None: return frame
+    
+    # Points théoriques (X, Y) en mètres
+    # Coins de corner, penalty, centre
+    test_points = {
+        "Corner_HG": (0, 0), "Corner_HD": (105, 0),
+        "Penalty_G": (11, 34), "Centre": (52.5, 34),
+        "Surface_G_H": (16.5, 13.84), "Surface_G_B": (16.5, 54.16)
+    }
+    
+    # Inverser la matrice pour projeter du terrain vers l'image
+    try:
+        H_inv = np.linalg.inv(H)
+    except: return frame
+
+    for name, pt in test_points.items():
+        # Calcul de la position pixel
+        p = np.array([pt[0], pt[1], 1.0])
+        px = H_inv @ p
+        px /= px[2]
+        
+        # Dessiner un cercle rose et le nom du point
+        pos = (int(px[0]), int(px[1]))
+        cv2.circle(frame, pos, 8, (255, 0, 255), -1)
+        cv2.putText(frame, name, (pos[0]+10, pos[1]), 
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 1)
+    return frame
 

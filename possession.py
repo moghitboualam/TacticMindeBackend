@@ -12,7 +12,7 @@ class PossessionTracker:
         best_id, best_team, best_d = None, None, float("inf")
 
         for tid, (xm, ym, team) in players.items():
-            if team in ["special", "unknown"]:
+            if team not in ["team_a", "team_b"]:
                 continue
 
             d = np.hypot(xm - bx, ym - by)

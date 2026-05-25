@@ -1,0 +1,49 @@
+import torch
+
+def compute_reinforce_loss(rewards, log_probs, gamma=0.99):
+    G = 0
+    returns = []
+
+    # 1. Calcul des retours cumulés de la fin vers le début
+    for r in reversed(rewards):
+        G = r + gamma * G
+        returns.insert(0, G)
+
+    returns = torch.tensor(returns, dtype=torch.float32)
+
+    # Normalisation des retours
+    returns = (returns - returns.mean()) / (returns.std() + 1e-9)
+
+    policy_loss = []
+
+    # 2. Calcul de la fonction de perte
+    for log_prob, G_t in zip(log_probs, returns):
+        loss_t = -log_prob * G_t
+        policy_loss.append(loss_t)
+
+    return torch.stack(policy_loss).sum()
+
+import torch.nn as nn
+
+def compute_actor_critic_loss(rewards, states, next_states, log_probs, gamma=0.99):
+    actor_loss = 0
+    critic_loss = 0
+
+    for i in range(len(rewards)):
+        # 1. Valeur de l'état actuel et du prochain état
+        V_s = critic_net(states[i])
+        V_s_next = critic_net(next_states[i])
+
+        # 2. Cible TD
+        td_target = rewards[i] + gamma * V_s_next
+
+        # 3. Avantage
+        advantage = td_target - V_s
+
+        # 4. Loss du Critique
+        critic_loss += (td_target.detach() - V_s).pow(2)
+
+        # 5. Loss de l'Acteur
+        actor_loss += -log_probs[i] * advantage.detach()
+
+    return actor_loss, critic_losss
