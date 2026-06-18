@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>TactiMind — Football Analysis</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#060d18; font-family:'Courier New',monospace; color:#d0e8f0; overflow:hidden; }
+  #viewport { position:fixed; inset:0; }
+
+  #hud-top {
+    position:fixed; top:0; left:0; right:0;
+    display:flex; justify-content:space-between; align-items:flex-start;
+    padding:12px 16px; z-index:20; pointer-events:none;
+  }
+  .panel {
+    background:rgba(4,10,24,0.88);
+    border:1px solid rgba(0,210,140,0.22);
+    border-radius:8px; padding:10px 14px;
+    backdrop-filter:blur(6px); pointer-events:all;
+  }
+  .panel-title { font-size:9px; letter-spacing:.18em; color:#00d28c; text-transform:uppercase; margin-bottom:7px; }
+  .stat-grid { display:grid; grid-template-columns:auto auto; gap:3px 14px; font-size:11px; }
+  .stat-label { color:rgba(200,220,240,.55); }
+  .stat-val   { color:#00d28c; text-align:right; font-weight:bold; }
+
+  #statusbar {
+    position:fixed; bottom:56px; left:50%; transform:translateX(-50%);
+    font-size:10px; letter-spacing:.08em; color:rgba(200,220,240,.5); z-index:20;
+    display:flex; align-items:center; gap:6px;
+  }
+  .dot { width:6px; height:6px; border-radius:50%; background:#00d28c; animation:pulse 1.4s infinite; }
+  .dot.off { background:#ff4444; animation:none; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.2} }
+
+  #controls {
+    position:fixed; bottom:14px; left:50%; transform:translateX(-50%);
+    display:flex; gap:8px; z-index:20;
+  }
+  .btn {
+    background:rgba(4,10,24,.9); border:1px solid rgba(0,210,140,.28);
+    color:#00d28c; padding:7px 14px; border-radius:6px; cursor:pointer;
+    font-family:inherit; font-size:10px; letter-spacing:.1em; text-transform:uppercase; transition:all .18s;
+  }
+  .btn:hover  { background:rgba(0,210,140,.12); border-color:rgba(0,210,140,.6); }
+  .btn.active { background:rgba(0,210,140,.18); border-color:#00d28c; }
+
+  /* ── MINIMAP ── */
+  #minimap-wrap {
+    position:fixed; left:14px; bottom:56px;
+    background:rgba(4,10,24,.9); border:1px solid rgba(0,210,140,.22);
+    border-radius:8px; padding:8px; z-index:20;
+  }
+  #minimap-title {
+    font-size:9px; letter-spacing:.14em; color:#00d28c;
+    text-transform:uppercase; margin-bottom:5px;
+    display:flex; justify-content:space-between;
+  }
+  #minimap-title span { color: rgba(200,220,240,.4); font-size:8px; }
+  #minimap { display:block; border-radius:4px; }
+
+  #heat-legend {
+    position:fixed; left:14px; top:50%; transform:translateY(-50%);
+    background:rgba(4,10,24,.88); border:1px solid rgba(0,210,140,.22);
+    border-radius:8px; padding:10px 14px; z-index:20; display:none;
+  }
+  .heat-bar {
+    width:12px; height:100px; border-radius:4px;
+    background:linear-gradient(to bottom, #ff2200, #ffcc00, #00ff88, #0044ff);
+    margin:6px auto;
+  }
+  .heat-lbl { font-size:9px; color:rgba(200,220,240,.5); text-align:center; }
+
+  /* Debug */
+  #debug-panel {
+    position:fixed; right:14px; top:100px;
+    background:rgba(4,10,24,.95); border:1px solid #ff6622;
+    border-radius:8px; padding:10px 14px; z-index:30;
+    font-size:10px; color:#ffa040; display:none; max-width:280px;
+  }
+  #debug-panel b { color:#ffcc00; display:block; margin-bottom:4px; }
+</style>
+</head>
+<body>
+<div id="viewport"></div>
+
+<div id="hud-top">
+  <div class="panel">
+    <div class="panel-title">Live Tracking</div>
+    <div class="stat-grid">
+      <span class="stat-label">Joueurs</span><span class="stat-val" id="s-players">0</span>
+      <span class="stat-label">Frame</span>  <span class="stat-val" id="s-frame">—</span>
+      <span class="stat-label">Vmax</span>   <span class="stat-val" id="s-vmax">0 km/h</span>
+      <span class="stat-label">Ballon</span> <span class="stat-val" id="s-ball">—</span>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="panel-title">TactiMind · Football Analysis</div>
+    <div class="stat-grid">
+      <span class="stat-label">Terrain</span><span class="stat-val">105 × 68 m</span>
+      <span class="stat-label">Source</span> <span class="stat-val">ws://localhost:8765</span>
+    </div>
+  </div>
+</div>
+
+<div id="minimap-wrap">
+  <div id="minimap-title">
+    Minimap — terrain complet
+    <span id="mm-calib-type"></span>
+  </div>
+  <canvas id="minimap" width="216" height="140"></canvas>
+</div>
+
+<div id="heat-legend">
+  <div class="panel-title">Densité</div>
+  <div class="heat-bar"></div>
+  <div class="heat-lbl">Haute</div>
+  <div style="height:60px"></div>
+  <div class="heat-lbl">Faible</div>
+</div>
+
+<div id="debug-panel">
+  <b>🔍 DEBUG — Appuie D pour fermer</b>
+  <div id="dbg-content"></div>
+</div>
+
+<div id="statusbar">
+  <div class="dot off" id="dot"></div>
+  <span id="status-txt">Connexion à main.py…</span>
+</div>
+
+<div id="controls">
+  <button class="btn active" id="btn-top"   onclick="cam('top')">Vue haut</button>
+  <button class="btn"        id="btn-side"  onclick="cam('side')">Vue côté</button>
+  <button class="btn"        id="btn-free"  onclick="cam('free')">Libre</button>
+  <button class="btn"        id="btn-heat"  onclick="toggleHeat()">Heatmap</button>
+  <button class="btn active" id="btn-trail" onclick="toggleTrails()">Trajectoires</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ══════════════════════════════════════════════════════════════════════
+//  CONSTANTES
+// ══════════════════════════════════════════════════════════════════════
+const FL = 105, FW = 68;
+const WS  = 'ws://localhost:8765';
+const MM_W = 216, MM_H = 140;
+
+// ══════════════════════════════════════════════════════════════════════
+//  THREE.JS
+// ══════════════════════════════════════════════════════════════════════
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type    = THREE.PCFSoftShadowMap;
+renderer.setClearColor(0x060d18);
+document.getElementById('viewport').appendChild(renderer.domElement);
+
+const scene  = new THREE.Scene();
+scene.fog    = new THREE.FogExp2(0x060d18, 0.006);
+const camera = new THREE.PerspectiveCamera(48, innerWidth/innerHeight, 0.1, 600);
+
+scene.add(new THREE.AmbientLight(0x334466, 0.9));
+const sun = new THREE.DirectionalLight(0xfff5e0, 1.1);
+sun.position.set(FL/2, 90, FW);
+sun.castShadow = true;
+sun.shadow.mapSize.setScalar(2048);
+Object.assign(sun.shadow.camera, {left:-80,right:80,top:60,bottom:-60,near:1,far:200});
+scene.add(sun);
+[[0,FW],[FL,0],[0,0],[FL,FW]].forEach(([px,pz])=>{
+  const pt = new THREE.PointLight(0xfff0d0, 0.5, 160);
+  pt.position.set(px, 28, pz); scene.add(pt);
+});
+
+// ══════════════════════════════════════════════════════════════════════
+//  TERRAIN 3D
+// ══════════════════════════════════════════════════════════════════════
+(function buildField(){
+  for(let i=0; i<14; i++){
+    const g = new THREE.Mesh(
+      new THREE.PlaneGeometry(7.5, FW),
+      new THREE.MeshLambertMaterial({color: i%2===0 ? 0x1a7a3a : 0x1d8840})
+    );
+    g.rotation.x = -Math.PI/2;
+    g.position.set(3.75 + i*7.5, 0, FW/2);
+    g.receiveShadow = true;
+    scene.add(g);
+  }
+
+  const bg = new THREE.Mesh(
+    new THREE.PlaneGeometry(300,300),
+    new THREE.MeshLambertMaterial({color:0x0b1f0c})
+  );
+  bg.rotation.x=-Math.PI/2; bg.position.set(FL/2,-0.01,FW/2); scene.add(bg);
+
+  const lm = new THREE.LineBasicMaterial({color:0xffffff});
+  const Y  = 0.025;
+
+  function line(pts){
+    scene.add(new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(
+        pts.map(p => new THREE.Vector3(p[0], Y, p[1]))
+      ), lm
+    ));
+  }
+
+  line([[0,0],[FL,0],[FL,FW],[0,FW],[0,0]]);
+  line([[FL/2,0],[FL/2,FW]]);
+
+  const circPts=[];
+  for(let a=0; a<=Math.PI*2; a+=0.08)
+    circPts.push([FL/2+Math.cos(a)*9.15, FW/2+Math.sin(a)*9.15]);
+  line(circPts);
+
+  line([[0,13.84],[16.5,13.84],[16.5,54.16],[0,54.16]]);
+  line([[FL-16.5,13.84],[FL,13.84]]);
+  line([[FL-16.5,54.16],[FL,54.16]]);
+  line([[FL-16.5,13.84],[FL-16.5,54.16]]);
+  line([[0,24.84],[5.5,24.84],[5.5,43.16],[0,43.16]]);
+  line([[FL-5.5,24.84],[FL,24.84]]);
+  line([[FL-5.5,43.16],[FL,43.16]]);
+  line([[FL-5.5,24.84],[FL-5.5,43.16]]);
+
+  function arc(cx,cz,r,a0,a1){
+    const pts=[];
+    for(let a=a0; a<=a1; a+=2)
+      pts.push([cx+Math.cos(a*Math.PI/180)*r, cz+Math.sin(a*Math.PI/180)*r]);
+    line(pts);
+  }
+  arc(16.5, FW/2, 9.15, -53, 53);
+  arc(FL-16.5, FW/2, 9.15, 127, 233);
+
+  [[11,FW/2],[FL-11,FW/2],[FL/2,FW/2]].forEach(([x,z])=>{
+    const d = new THREE.Mesh(
+      new THREE.CircleGeometry(0.28,12),
+      new THREE.MeshBasicMaterial({color:0xffffff})
+    );
+    d.rotation.x=-Math.PI/2; d.position.set(x,Y+0.01,z); scene.add(d);
+  });
+
+  const gm = new THREE.MeshLambertMaterial({color:0xffffff});
+  function goal(x){
+    const z0=(FW-7.32)/2, z1=(FW+7.32)/2;
+    [[x,z0],[x,z1]].forEach(([px,pz])=>{
+      const p=new THREE.Mesh(new THREE.CylinderGeometry(.055,.055,2.44,8),gm);
+      p.position.set(px,1.22,pz); scene.add(p);
+    });
+    const bar=new THREE.Mesh(new THREE.CylinderGeometry(.055,.055,7.32,8),gm);
+    bar.rotation.z=Math.PI/2; bar.rotation.x=Math.PI/2;
+    bar.position.set(x,2.44,FW/2); scene.add(bar);
+  }
+  goal(0); goal(FL);
+
+  const zoneGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(16.5, 0.1, 40.32));
+  const zoneMat = new THREE.LineBasicMaterial({color:0xffff00, transparent:true, opacity:0.3});
+  const zoneBox = new THREE.LineSegments(zoneGeo, zoneMat);
+  zoneBox.position.set(16.5/2, 0.05, FW/2); 
+  zoneBox.name = 'calib_zone';
+  scene.add(zoneBox);
+})();
+
+// ══════════════════════════════════════════════════════════════════════
+//  HEATMAP
+// ══════════════════════════════════════════════════════════════════════
+const heatGrid = new Float32Array(105*68);
+const heatCvs  = document.createElement('canvas');
+heatCvs.width=105; heatCvs.height=68;
+const heatCtx  = heatCvs.getContext('2d');
+const heatTex  = new THREE.CanvasTexture(heatCvs);
+const heatMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(FL, FW),
+  new THREE.MeshBasicMaterial({map:heatTex, transparent:true, opacity:.52, depthWrite:false})
+);
+heatMesh.rotation.x=-Math.PI/2;
+heatMesh.position.set(FL/2, .06, FW/2);
+heatMesh.visible=false;
+scene.add(heatMesh);
+
+function heatColor(t){
+  const s=[[0,[0,30,255]],[.33,[0,255,120]],[.66,[255,220,0]],[1,[255,30,0]]];
+  for(let i=0; i<s.length-1; i++){
+    if(t<=s[i+1][0]){
+      const f=(t-s[i][0])/(s[i+1][0]-s[i][0]);
+      return s[i][1].map((v,j)=>Math.round(v+f*(s[i+1][1][j]-v)));
+    }
+  }
+  return [255,30,0];
+}
+
+function updateHeatmap(players){
+  players.forEach(p=>{
+    const gx=Math.floor(p.position.x);
+    const gz=Math.floor(p.position.z);
+    if(gx>=0&&gx<105&&gz>=0&&gz<68) heatGrid[gz*105+gx]+=1;
+  });
+  for(let i=0; i<105*68; i++) heatGrid[i]*=.996;
+  const mx=Math.max(1,...heatGrid);
+  const id=heatCtx.createImageData(105,68);
+  for(let i=0; i<105*68; i++){
+    const v=heatGrid[i]/mx;
+    const [r,g,b]=heatColor(v);
+    id.data[i*4]=r; id.data[i*4+1]=g; id.data[i*4+2]=b;
+    id.data[i*4+3]=v>.04?Math.floor(v*190):0;
+  }
+  heatCtx.putImageData(id,0,0);
+  heatTex.needsUpdate=true;
+}
+
+// ══════════════════════════════════════════════════════════════════════
+//  JOUEURS 3D ORIGINAUX (CYLINDRE + SPHÈRE) AVEC COULEUR DYNAMIQUE
+// ══════════════════════════════════════════════════════════════════════
+const TRAIL_LEN = 60;
+const players3d = {};
+
+function hexToThreeColor(h){ return new THREE.Color(h>>>0); }
+
+function mkPlayer(colorHex){
+  const g   = new THREE.Group();
+  const col = hexToThreeColor(colorHex);
+  
+  // Le corps (cylindre)
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(.32,.32,1.55,10),
+    new THREE.MeshLambertMaterial({color:col})
+  );
+  body.position.y=.775; body.castShadow=true; g.add(body);
+  
+  // --- ASTUCE : On sauvegarde le matériau du corps pour le modifier plus tard ---
+  g.userData.bodyMat = body.material;
+
+  // La tête (sphère)
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(.26,9,7),
+    new THREE.MeshLambertMaterial({color:0xffe0b0})
+  );
+  head.position.y=1.83; head.castShadow=true; g.add(head);
+  
+  // L'ombre
+  const shd = new THREE.Mesh(
+    new THREE.CircleGeometry(.42,14),
+    new THREE.MeshBasicMaterial({color:0,transparent:true,opacity:.28,depthWrite:false})
+  );
+  shd.rotation.x=-Math.PI/2; shd.position.y=.005; g.add(shd);
+  
+  return g;
+}
+
+function mkTrail(colorHex){
+  const pts = Array.from({length:TRAIL_LEN}, ()=>new THREE.Vector3());
+  const geo  = new THREE.BufferGeometry().setFromPoints(pts);
+  const mat  = new THREE.LineBasicMaterial({
+    color:hexToThreeColor(colorHex), transparent:true, opacity:.4
+  });
+  const ln = new THREE.Line(geo, mat);
+  ln.userData.pts  = pts;
+  ln.userData.head = 0;
+  scene.add(ln);
+  return ln;
+}
+
+function updateTrail(trail, x, z){
+  const pts=trail.userData.pts, h=trail.userData.head;
+  pts[h].set(x, .07, z);
+  trail.userData.head=(h+1)%TRAIL_LEN;
+  trail.geometry.setFromPoints(pts);
+  trail.geometry.computeBoundingSphere();
+}
+
+let showTrails=true;
+
+function upsertPlayer(p){
+  const {id, color, position, speed, has_ball} = p;
+
+  const x = Math.max(-2, Math.min(FL+2, position.x));
+  const z = Math.max(-2, Math.min(FW+2, position.z));
+
+  const now = Date.now();
+  if(!players3d[id]){
+    const group = mkPlayer(color); // On utilise le modèle 3D original
+    const trail = mkTrail(color);
+    trail.visible = showTrails;
+    group.position.set(x, 0, z);
+    scene.add(group);
+    
+    players3d[id] = {group, trail, lastSeen:now, init:false, color:color};
+  }
+
+  const obj = players3d[id];
+  obj.lastSeen = now;
+
+  // --- MISE À JOUR DE LA COULEUR DYNAMIQUE ---
+  // Si YOLO/L'IA a détecté que le joueur change de couleur (ex: correction d'équipe)
+  if(obj.color !== color) {
+    obj.group.userData.bodyMat.color.setHex(color); // Met à jour le corps 3D
+    obj.trail.material.color.setHex(color);         // Met à jour la ligne de trajectoire
+    obj.color = color;                              // Sauvegarde la nouvelle couleur
+  }
+
+  if(!obj.init){
+    obj.group.position.set(x, 0, z);
+    obj.init = true;
+  } else {
+    obj.group.position.lerp(new THREE.Vector3(x, 0, z), .35);
+  }
+
+  const sc = has_ball ? 1.15 : 1;
+  obj.group.scale.lerp(new THREE.Vector3(sc,sc,sc), .2);
+  updateTrail(obj.trail, obj.group.position.x, obj.group.position.z);
+}
+
+function removeStale(){
+  const now=Date.now();
+  for(const id of Object.keys(players3d)){
+    if(now-players3d[id].lastSeen > 2500){
+      scene.remove(players3d[id].group);
+      scene.remove(players3d[id].trail);
+      delete players3d[id];
+    }
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════
+//  BALLON 3D
+// ══════════════════════════════════════════════════════════════════════
+const ballMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(.3,12,8),
+  new THREE.MeshLambertMaterial({color:0xffffff})
+);
+ballMesh.castShadow=true; ballMesh.visible=false; scene.add(ballMesh);
+
+const ballShd = new THREE.Mesh(
+  new THREE.CircleGeometry(.35,12),
+  new THREE.MeshBasicMaterial({color:0,transparent:true,opacity:.3,depthWrite:false})
+);
+ballShd.rotation.x=-Math.PI/2; ballShd.position.y=.01; scene.add(ballShd);
+
+let ballInit = false;
+function updateBall(ball){
+  if(!ball){ ballMesh.visible=false; ballShd.visible=false; return; }
+  ballMesh.visible=ballShd.visible=true;
+  const x = Math.max(0, Math.min(FL, ball.x));
+  const z = Math.max(0, Math.min(FW, ball.z));
+  if(!ballInit){
+    ballMesh.position.set(x, .3, z);
+    ballInit=true;
+  } else {
+    ballMesh.position.lerp(new THREE.Vector3(x, .3, z), .4);
+  }
+  ballShd.position.set(ballMesh.position.x, .01, ballMesh.position.z);
+  document.getElementById('s-ball').textContent =
+    `${x.toFixed(1)}m, ${z.toFixed(1)}m`;
+}
+
+// ══════════════════════════════════════════════════════════════════════
+//  MINIMAP 2D
+// ══════════════════════════════════════════════════════════════════════
+const mmCvs = document.getElementById('minimap');
+const mmCtx = mmCvs.getContext('2d');
+
+function drawMinimap(players, ball){
+  mmCtx.clearRect(0,0,MM_W,MM_H);
+
+  const nb=14, bw=MM_W/nb;
+  for(let i=0;i<nb;i++){
+    mmCtx.fillStyle = i%2===0 ? '#1a7a3a' : '#1d8840';
+    mmCtx.fillRect(i*bw, 0, bw, MM_H);
+  }
+
+  mmCtx.strokeStyle='rgba(255,255,255,0.75)';
+  mmCtx.lineWidth=0.8;
+  mmCtx.strokeRect(0.5,0.5,MM_W-1,MM_H-1);
+  mmCtx.beginPath();
+  mmCtx.moveTo(MM_W/2,0); mmCtx.lineTo(MM_W/2,MM_H); mmCtx.stroke();
+  mmCtx.beginPath();
+  mmCtx.arc(MM_W/2, MM_H/2, (9.15/FL)*MM_W, 0, Math.PI*2);
+  mmCtx.stroke();
+
+  const bx  = (16.5/FL)*MM_W, by0 = (13.84/FW)*MM_H, by1 = (54.16/FW)*MM_H;
+  mmCtx.strokeRect(0, by0, bx, by1-by0);
+  mmCtx.strokeRect(MM_W-bx, by0, bx, by1-by0);
+
+  const sbx  = (5.5/FL)*MM_W, sby0 = (24.84/FW)*MM_H, sby1 = (43.16/FW)*MM_H;
+  mmCtx.strokeRect(0, sby0, sbx, sby1-sby0);
+  mmCtx.strokeRect(MM_W-sbx, sby0, sbx, sby1-sby0);
+
+  [[11/FL*MM_W, MM_H/2],[MM_W-11/FL*MM_W, MM_H/2],[MM_W/2, MM_H/2]].forEach(([px,pz])=>{
+    mmCtx.beginPath(); mmCtx.arc(px,pz,1.5,0,Math.PI*2);
+    mmCtx.fillStyle='white'; mmCtx.fill();
+  });
+
+  mmCtx.strokeStyle='rgba(255,255,0,0.35)';
+  mmCtx.lineWidth=1.2;
+  mmCtx.setLineDash([3,3]);
+  const czx0=0, czy0=(13.84/FW)*MM_H, czx1=(16.5/FL)*MM_W, czh=(40.32/FW)*MM_H;
+  mmCtx.strokeRect(czx0, czy0, czx1, czh);
+  mmCtx.setLineDash([]);
+
+  players.forEach(p=>{
+    const px = (p.position.x / FL) * MM_W;
+    const pz = (p.position.z / FW) * MM_H;
+
+    mmCtx.beginPath(); mmCtx.arc(px, pz, 3.5, 0, Math.PI*2);
+    mmCtx.fillStyle = '#'+('000000'+(p.color>>>0).toString(16)).slice(-6);
+    mmCtx.fill();
+    mmCtx.strokeStyle='rgba(0,0,0,0.6)'; mmCtx.lineWidth=0.8; mmCtx.stroke();
+
+    if(p.has_ball){
+      mmCtx.beginPath(); mmCtx.arc(px, pz, 6.5, 0, Math.PI*2);
+      mmCtx.strokeStyle='rgba(255,255,0,0.9)'; mmCtx.lineWidth=1.5; mmCtx.stroke();
+    }
+  });
+
+  if(ball){
+    const bpx=(ball.x/FL)*MM_W, bpz=(ball.z/FW)*MM_H;
+    mmCtx.beginPath(); mmCtx.arc(bpx, bpz, 3.5, 0, Math.PI*2);
+    mmCtx.fillStyle='#ffffff'; mmCtx.fill();
+    mmCtx.strokeStyle='#888'; mmCtx.lineWidth=0.8; mmCtx.stroke();
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════
+//  HUD ET DEBUG
+// ══════════════════════════════════════════════════════════════════════
+function updateHUD(players, frame){
+  document.getElementById('s-players').textContent = players.length;
+  document.getElementById('s-frame').textContent   = frame||0;
+  const vmax=players.reduce((m,p)=>Math.max(m,p.speed),0);
+  document.getElementById('s-vmax').textContent    = vmax.toFixed(1)+' km/h';
+}
+function setStatus(ok,txt){
+  document.getElementById('dot').className='dot'+(ok?'':' off');
+  document.getElementById('status-txt').textContent=txt;
+}
+
+let debugMode=false, lastPlayers=[], lastBall=null;
+document.addEventListener('keydown', e=>{
+  if(e.key.toLowerCase()==='d'){
+    debugMode=!debugMode;
+    document.getElementById('debug-panel').style.display=debugMode?'block':'none';
+    refreshDebug();
+  }
+});
+function refreshDebug(){
+  if(!debugMode) return;
+  const lines=lastPlayers.slice(0,10).map(p=>
+    `[${p.id}] x=${p.position.x.toFixed(1)} z=${p.position.z.toFixed(1)} v=${p.speed.toFixed(1)}km/h`
+  );
+  if(lastBall) lines.push(`⚽ x=${lastBall.x.toFixed(1)} z=${lastBall.z.toFixed(1)}`);
+  document.getElementById('dbg-content').innerHTML=lines.join('<br>');
+}
+
+// ══════════════════════════════════════════════════════════════════════
+//  WEBSOCKET
+// ══════════════════════════════════════════════════════════════════════
+function connectWS(){
+  const ws=new WebSocket(WS);
+  ws.onopen =()=>setStatus(true,'Connecté à main.py — tracking live');
+  ws.onclose=()=>{ setStatus(false,'Déconnecté — reconnexion dans 2s…'); setTimeout(connectWS,2000); };
+  ws.onerror=()=>setStatus(false,'Erreur WebSocket');
+  ws.onmessage=e=>{
+    let data;
+    try{ data=JSON.parse(e.data); }catch{ return; }
+    const players=data.players||[], ball=data.ball, frame=data.frame;
+    lastPlayers=players; lastBall=ball;
+    players.forEach(upsertPlayer);
+    updateBall(ball);
+    removeStale();
+    updateHUD(players, frame);
+    drawMinimap(players, ball);
+    refreshDebug();
+    if(showHeat) updateHeatmap(players);
+  };
+}
+connectWS();
+
+// ══════════════════════════════════════════════════════════════════════
+//  CAMÉRA ET CONTRÔLES
+// ══════════════════════════════════════════════════════════════════════
+const camPresets={
+  top:  {pos:[FL/2, 88, FW/2],     look:[FL/2,0,FW/2]},
+  side: {pos:[FL/2, 28, -22],      look:[FL/2,0,FW/2]},
+  free: {pos:[FL*.15, 55, FW*1.4], look:[FL/2,0,FW/2]},
+};
+let camMode='top';
+const camPos  = new THREE.Vector3(...camPresets.top.pos);
+const camLook = new THREE.Vector3(...camPresets.top.look);
+
+function cam(mode){
+  camMode=mode;
+  ['top','side','free'].forEach(m=>
+    document.getElementById('btn-'+m).classList.toggle('active',m===mode)
+  );
+}
+
+let drag=false, mx0=0, my0=0, theta=0.3, phi=0.6, R=90;
+renderer.domElement.addEventListener('mousedown',e=>{drag=true;mx0=e.clientX;my0=e.clientY;});
+addEventListener('mouseup',()=>drag=false);
+addEventListener('mousemove',e=>{
+  if(!drag||camMode!=='free')return;
+  theta-=(e.clientX-mx0)*.005;
+  phi=Math.max(.08,Math.min(1.45,phi-(e.clientY-my0)*.005));
+  mx0=e.clientX; my0=e.clientY;
+  camPresets.free.pos=[
+    FL/2+R*Math.sin(phi)*Math.sin(theta),
+    R*Math.cos(phi),
+    FW/2+R*Math.sin(phi)*Math.cos(theta)
+  ];
+});
+renderer.domElement.addEventListener('wheel',e=>{
+  R=Math.max(18,Math.min(180,R+e.deltaY*.05));
+  camPresets.free.pos=[
+    FL/2+R*Math.sin(phi)*Math.sin(theta),
+    R*Math.cos(phi),
+    FW/2+R*Math.sin(phi)*Math.cos(theta)
+  ];
+},{passive:true});
+
+let showHeat=false;
+function toggleHeat(){
+  showHeat=!showHeat;
+  heatMesh.visible=showHeat;
+  document.getElementById('heat-legend').style.display=showHeat?'block':'none';
+  document.getElementById('btn-heat').classList.toggle('active',showHeat);
+}
+function toggleTrails(){
+  showTrails=!showTrails;
+  for(const o of Object.values(players3d)) o.trail.visible=showTrails;
+  document.getElementById('btn-trail').classList.toggle('active',showTrails);
+}
+
+// ══════════════════════════════════════════════════════════════════════
+//  ANIMATION LOOP
+// ══════════════════════════════════════════════════════════════════════
+function animate(){
+  requestAnimationFrame(animate);
+  const pr=camPresets[camMode];
+  camPos.lerp(new THREE.Vector3(...pr.pos), .04);
+  camLook.lerp(new THREE.Vector3(...pr.look), .04);
+  camera.position.copy(camPos);
+  camera.lookAt(camLook);
+  if(ballMesh.visible) ballMesh.rotation.y+=.02;
+  renderer.render(scene,camera);
+}
+animate();
+
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>

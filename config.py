@@ -3,7 +3,7 @@
 # ============================================================
 import uuid
 import os
-VIDEO_PATH   = "match.mp4"
+VIDEO_PATH   = "video.mp4"
 OUTPUT_VIDEO = "tracking_v4.mp4"
 OUTPUT_CSV   = "tracking_v4.csv"
 REPORT_DIR   = "report_v4"

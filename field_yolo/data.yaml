@@ -1,0 +1,36 @@
+path: C:/Users/LENOVO/Downloads/pfa/field_yolo
+
+train: images/train
+val: images/val
+
+nc: 28
+
+names:
+  0: point_0
+  1: point_1
+  2: point_2
+  3: point_3
+  4: point_4
+  5: point_5
+  6: point_6
+  7: point_7
+  8: point_8
+  9: point_9
+  10: point_10
+  11: point_11
+  12: point_12
+  13: point_13
+  14: point_14
+  15: point_15
+  16: point_16
+  17: point_17
+  18: point_18
+  19: point_19
+  20: point_20
+  21: point_21
+  22: point_22
+  23: point_23
+  24: point_24
+  25: point_25
+  26: point_26
+  27: point_27
